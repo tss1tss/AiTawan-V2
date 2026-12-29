@@ -1,0 +1,40 @@
+{
+  "schema": "aitawan-model-packs-config/1",
+  "packs": [
+    {
+      "pack": "dinov2-small-base",
+      "version": "1",
+      "required": true,
+      "title": "DINOv2 ViT-S/14 + ViT-B/14",
+      "entries": [
+        {"id": "dinov2-vits14", "task": "backbone", "source": "dinov2_vits14_pretrain.pth",
+         "url": "https://dl.fbaipublicfiles.com/dinov2/dinov2_vits14/dinov2_vits14_pretrain.pth",
+         "file": "pretrained/dinov2/dinov2_vits14.pth",
+         "license": "Apache-2.0", "license_source": "dinov2-LICENSE.txt", "license_file": "LICENSES/dinov2.txt"},
+        {"id": "dinov2-vitb14", "task": "backbone", "source": "dinov2_vitb14_pretrain.pth",
+         "url": "https://dl.fbaipublicfiles.com/dinov2/dinov2_vitb14/dinov2_vitb14_pretrain.pth",
+         "file": "pretrained/dinov2/dinov2_vitb14.pth",
+         "license": "Apache-2.0", "license_source": "dinov2-LICENSE.txt", "license_file": "LICENSES/dinov2.txt"}
+      ]
+    },
+    {
+      "pack": "dinov2-large",
+      "version": "1",
+      "required": false,
+      "title": "DINOv2 ViT-L/14 (linear probe only on 8 GB)",
+      "entries": [
+        {"id": "dinov2-vitl14", "task": "backbone", "source": "dinov2_vitl14_pretrain.pth",
+         "url": "https://dl.fbaipublicfiles.com/dinov2/dinov2_vitl14/dinov2_vitl14_pretrain.pth",
+         "file": "pretrained/dinov2/dinov2_vitl14.pth",
+         "license": "Apache-2.0", "license_source": "dinov2-LICENSE.txt", "license_file": "LICENSES/dinov2.txt"}
+      ]
+    }
+  ],
+  "license_downloads": {
+    "dinov2-LICENSE.txt": "https://raw.githubusercontent.com/facebookresearch/dinov2/main/LICENSE"
+  },
+  "notes": [
+    "URLs are the official ones listed in the DINOv2 README (backbones without registers). The README states: DINOv2 code and model weights are released under the Apache License 2.0.",
+    "The SHA256 of every file is computed by build_model_packs.py and written into the pack's catalog fragment; keep the printed values in the release notes."
+  ]
+}

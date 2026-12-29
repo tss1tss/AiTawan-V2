@@ -1,0 +1,19 @@
+﻿AiTawan Trainer - เริ่มต้นใช้งาน
+==============================
+
+1) เปิด Start menu > AiTawan Trainer > "AiTawan Trainer Doctor"
+   ทุกบรรทัดควรเป็น [ OK ] ถ้ามี [FAIL] ให้ทำตามคำแนะนำ (->) ที่อยู่ใต้บรรทัดนั้น
+   ปัญหาที่พบบ่อย: NVIDIA driver เก่าเกินไป -> อัปเดต driver จากเว็บไซต์ NVIDIA แล้วรีสตาร์ทเครื่อง
+
+2) เปิด "AiTawan Trainer Command Prompt" แล้วลองคำสั่ง
+      aitawan-dataset --help
+      aitawan-setup models list
+
+3) โฟลเดอร์สำคัญ
+   โปรแกรม           C:\Program Files\AiTawan Trainer
+   โมเดลตั้งต้น (offline)  C:\ProgramData\AiTawan\models
+   รายงานการติดตั้ง    C:\ProgramData\AiTawan\trainer\install-report.txt
+
+4) โปรแกรมนี้ทำงานแบบ offline ทั้งหมด ไม่ส่งข้อมูลหรือภาพใด ๆ ออกนอกเครื่อง
+
+ติดต่อฝ่ายสนับสนุน: แนบไฟล์ install-report.txt และผลของ "AiTawan Trainer Doctor" มาด้วย

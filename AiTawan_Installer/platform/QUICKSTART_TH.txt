@@ -1,0 +1,34 @@
+﻿AiTawan Platform - เริ่มต้นใช้งานอย่างรวดเร็ว
+=========================================
+
+ติดตั้งเสร็จแล้ว!
+
+1) เปิดโปรแกรม
+   Start Menu > AiTawan Platform (หรือไอคอนบน Desktop)
+
+2) สร้าง flow แรก (ตัวอย่าง: ดูภาพจากกล้อง)
+   - ลากโหนดจากแถบซ้าย (Node Library) มาวางบน canvas:
+     Trigger, Camera Input, Debug
+   - ลากสายจากจุดขวาของโหนด (output) ไปจุดซ้ายของโหนดถัดไป (input):
+     Trigger -> Camera Input -> Debug
+   - ถ้าต้องการ stream ภาพต่อเนื่อง: ลากสายจาก Camera Input กลับไปที่ input ของ Trigger
+   - กดปุ่ม "On" บนแถบด้านบน แล้วกดปุ่ม Play บนโหนด Trigger
+   - กด "Off" เพื่อหยุด
+
+   ปุ่ม Deploy Flow กะพริบสีแดง = มีการแก้ไขที่ยังไม่ได้ส่งให้ Engine
+   (โปรแกรมจะ deploy ให้อัตโนมัติเมื่อกด On หรือ Play)
+
+3) ปลั๊กอิน (Plugins)
+   - โฟลเดอร์ปลั๊กอิน: ตามที่เลือกไว้ตอนติดตั้ง (ค่าเริ่มต้น C:\AiTawan-Plugins)
+     เปิดได้จาก Start Menu > AiTawan Platform > Plugin Folder
+     หรือในโปรแกรม: Help > Open Plugin Folder
+   - ติดตั้งปลั๊กอิน = คัดลอกโฟลเดอร์ปลั๊กอิน (ที่มีไฟล์ plugin.json) ไปไว้ในโฟลเดอร์นี้
+     แล้วเปิดโปรแกรมใหม่ -> ดูได้ที่แท็บ "Plugins" ทางซ้าย
+   - ถ้าเลือกติดตั้งปลั๊กอินตัวอย่าง จะพบโหนด "RGB to Grayscale"
+
+4) เมื่อพบปัญหา
+   - Help > Open Log Folder แล้วส่งไฟล์ในโฟลเดอร์นั้นให้ทีมสนับสนุน
+     (%LOCALAPPDATA%\AiTawan\logs)
+   - Help > About AiTawan Platform = ดูเวอร์ชันและตำแหน่งไฟล์ตั้งค่า
+
+คู่มือฉบับเต็ม: INSTALL_TH (มาพร้อมไฟล์ติดตั้ง / หน้าดาวน์โหลด)

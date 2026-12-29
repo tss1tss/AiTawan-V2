@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Build output
+build/
+dist/
+Output/
+
+# Secrets
+*.pfx
+*.p12
+*.pem
+*.key
+.env
+.env.*
+
+# Model weights / large files
+*.pth
+*.pt
+*.onnx
+*.weights
+*.aimodel
+
+# Logs
+*_log.txt
+*.log
+*.aiflow.bak

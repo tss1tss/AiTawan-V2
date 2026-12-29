@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "AiTawan"
+version = "1.0.1.0"
+description = "AiTawan Platform (AiTawan Solution) - visual programming for AI and automation"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "PySide6>=6.5.0",
+    "pyzmq>=25.0.0",
+    "tornado>=6.1",
+    "numpy>=1.26.0",
+    "opencv-python-headless>=4.8.0",
+    "pydantic>=2.0.0",
+    "cryptography>=42",          # .aimodel model files (AES-GCM)
+]
+
+[project.optional-dependencies]
+# Backends of the Classification / Object Detection Model nodes (choose per PC, see docs/ai-model-nodes.md):
+#   pip install -e .[onnx-gpu]   ONNX Runtime with CUDA + CPU (NVIDIA PCs) - the release exe bundles this
+#   pip install -e .[onnx-cpu]   ONNX Runtime CPU only        (never install both: they conflict)
+#   PyTorch backends: install torch yourself (CUDA build from download.pytorch.org)
+# onnxruntime-gpu < 1.27: the PyPI builds up to 1.26 use CUDA 12.x + cuDNN 9; 1.27+ use CUDA 13 (newer driver needed)
+onnx-gpu = ["onnxruntime-gpu>=1.21,<1.27"]
+onnx-cpu = ["onnxruntime>=1.21,<1.27"]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "pyinstaller>=6.6",          # dev builds (AiTawan_Installer\\platform\\build.bat)
+    "nuitka>=2.4",               # release builds (build.bat release); needs --windows-console-mode
+    "markdown>=3.5",             # user guide PDF (AiTawan_Installer\\platform\\make_docs_pdf.py)
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"AiTawan.ui" = ["assets/icons/ui/*"]
+# Built-in node icons live next to the node code: builtin_nodes/<node_type>.<ext>
+"AiTawan.builtin_nodes" = ["*.svg", "*.png", "*.ico", "*.jpg", "*.jpeg", "*.bmp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+filterwarnings = [
+    "ignore:.*Proactor event loop does not implement add_reader.*:RuntimeWarning",
+]

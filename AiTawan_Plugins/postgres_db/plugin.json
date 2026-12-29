@@ -1,0 +1,17 @@
+{
+  "id": "postgres_db",
+  "name": "PostgreSQL",
+  "version": "1.0.0",
+  "author": "AiTawan Solution",
+  "description": "Insert / update / delete / query rows in PostgreSQL. Connections: Tools > Database Connections. Driver psycopg 3 installed by the user into lib\\ (see README).",
+  "sdk_version": ">=1.2,<2.0",
+  "entry": "nodes",
+  "nodes": ["PostgresInsertNode", "PostgresUpdateNode", "PostgresDeleteNode", "PostgresQueryNode"],
+  "category": "Database",
+  "python_requires": ">=3.12",
+  "requirements": [],
+  "isolation": "in_process",
+  "permissions": ["network"],
+  "enabled": true,
+  "license": "Proprietary (AiTawan Solution)"
+}

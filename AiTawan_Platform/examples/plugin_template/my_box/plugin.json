@@ -1,0 +1,17 @@
+{
+  "id": "my_box",
+  "name": "My Box",
+  "version": "1.0.0",
+  "author": "AiTawan Solution",
+  "description": "Template box: threshold an image. Copy this folder, rename it and change it.",
+  "sdk_version": ">=1.0,<2.0",
+  "entry": "nodes",
+  "nodes": ["MyBoxNode"],
+  "category": "My Boxes",
+  "python_requires": ">=3.12",
+  "requirements": [],
+  "isolation": "in_process",
+  "permissions": [],
+  "enabled": true,
+  "license": "Proprietary (AiTawan Solution)"
+}

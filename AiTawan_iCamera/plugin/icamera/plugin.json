@@ -1,0 +1,17 @@
+{
+  "id": "icamera",
+  "name": "iCamera",
+  "version": "1.0.0.0",
+  "author": "AiTawan Solution",
+  "description": "Frames from the iCamera program (industrial cameras). Installed by the iCamera installer.",
+  "sdk_version": ">=1.0,<2.0",
+  "entry": "nodes",
+  "nodes": ["ICameraNode"],
+  "category": "AI Vision",
+  "python_requires": ">=3.11",
+  "requirements": [],
+  "isolation": "in_process",
+  "permissions": [],
+  "enabled": true,
+  "license": "Proprietary (AiTawan Solution)"
+}

@@ -1,0 +1,402 @@
+"""Build the AiTawan Trainer runtime pack: embedded Python + PyTorch/CUDA + libraries, as one .7z.
+
+Run on the team's build PC (internet needed only for ``lock``)::
+
+    python runtime\\build_runtime.py lock      # resolve + download wheels, write lock files (review, commit)
+    python runtime\\build_runtime.py build     # offline: embedded Python + wheels from the lock
+    python runtime\\build_runtime.py verify    # (Windows) import test inside the built runtime
+    python runtime\\build_runtime.py pack      # 7-Zip archive + SHA256 + Inno Setup include
+    python runtime\\build_runtime.py all       # build + verify + pack
+
+Why a separate pack (docs/distribution.md): the runtime is several GB and changes rarely, so the
+Trainer setup stays small, app updates do not re-ship PyTorch, and the pack is verified by SHA256
+before and after extraction.
+
+Layout produced (``build/runtime/<runtime_id>/`` = ``{app}\\runtime`` after installation)::
+
+    python.exe  pythonw.exe  python312.dll  python312.zip  python312._pth  ...
+    Lib\\site-packages\\torch ...
+    runtime-id.txt  runtime-manifest.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from paths import BUILD as _BUILD  # noqa: E402
+from paths import SOURCE_ROOT  # noqa: E402
+
+REPO = SOURCE_ROOT                     # source code (aitawan_setup is imported from there)
+sys.path.insert(0, str(REPO))
+
+from aitawan_setup.manifest import build_manifest, write_manifest  # noqa: E402
+
+CONFIG = HERE / "runtime.json"
+LOCK_TXT = HERE / "requirements.lock.txt"
+LOCK_JSON = HERE / "runtime.lock.json"
+BUILD = _BUILD                         # outputs stay in the installer folder
+CACHE = BUILD / "cache"
+WHEELHOUSE = CACHE / "wheelhouse"
+OUT_RUNTIME = BUILD / "runtime"
+OUT_PACKS = BUILD / "packs"
+ISS_INC = BUILD / "runtime-pack.iss.inc"
+
+PLATFORM = "win_amd64"
+SEVEN_ZIP_CANDIDATES = [r"C:\Program Files\7-Zip\7z.exe", r"C:\Program Files (x86)\7-Zip\7z.exe", "7z", "7za"]
+WHEEL_RE = re.compile(r"^(?P<name>[^-]+)-(?P<ver>[^-]+)(-(?P<build>\d[^-]*))?"
+                      r"-(?P<py>[^-]+)-(?P<abi>[^-]+)-(?P<plat>[^-]+)\.whl$")
+PTH_LINES_TEMPLATE = ["{zip}", ".", "Lib\\site-packages", "..\\app", "import site"]
+
+
+class BuildError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# helpers (unit-tested)
+# ---------------------------------------------------------------------------
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while block := f.read(4 << 20):
+            h.update(block)
+    return h.hexdigest()
+
+
+def parse_wheel_name(filename: str) -> tuple[str, str]:
+    """``torch-2.9.0+cu126-cp312-cp312-win_amd64.whl`` -> (``torch``, ``2.9.0+cu126``)."""
+    m = WHEEL_RE.match(filename)
+    if not m:
+        raise BuildError(f"not a wheel file name: {filename}")
+    name = re.sub(r"[-_.]+", "-", m.group("name")).lower()
+    return name, m.group("ver")
+
+
+def py_tags(version: str) -> tuple[str, str]:
+    """``3.12.10`` -> (``312``, ``cp312``)."""
+    major, minor = version.split(".")[:2]
+    return f"{major}{minor}", f"cp{major}{minor}"
+
+
+def load_config(path: Path = CONFIG) -> dict:
+    cfg = json.loads(Path(path).read_text(encoding="utf-8"))
+    if cfg.get("schema") != "aitawan-runtime-config/1":
+        raise BuildError(f"{path}: unknown schema")
+    unset = [r for r in cfg["requirements"] if "SET_ME" in r]
+    if unset:
+        raise BuildError(f"{path}: set the versions first: {unset} (see 'notes' in the file)")
+    return cfg
+
+
+def runtime_id(python_version: str, torch_version: str, cuda: str, revision: int) -> str:
+    torch_plain = torch_version.split("+")[0]
+    return f"py{python_version.replace('.', '')}-torch{torch_plain}-cu{cuda.replace('.', '')}-r{revision}"
+
+
+def write_lock(wheels: list[Path], cfg: dict, embed_sha: str, lock_txt: Path, lock_json: Path) -> dict:
+    entries = []
+    for w in sorted(wheels, key=lambda p: parse_wheel_name(p.name)[0]):
+        name, ver = parse_wheel_name(w.name)
+        entries.append({"name": name, "version": ver, "file": w.name, "sha256": sha256_file(w)})
+    names = [e["name"] for e in entries]
+    dupes = sorted({n for n in names if names.count(n) > 1})
+    if dupes:
+        raise BuildError(f"more than one wheel for {dupes} - clean the download folder and lock again")
+    torch = next((e for e in entries if e["name"] == "torch"), None)
+    if torch is None:
+        raise BuildError("torch wheel missing from the resolved set")
+    if "+cu" not in torch["version"] and cfg.get("cuda"):
+        raise BuildError(f"torch {torch['version']} is not a CUDA build - check torch_index_url")
+    lines = ["# generated by build_runtime.py lock - do not edit by hand", ""]
+    lines += [f"{e['name']}=={e['version']} --hash=sha256:{e['sha256']}" for e in entries]
+    lock_txt.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    lock = {
+        "schema": "aitawan-runtime-lock/1",
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
+        "runtime_id": runtime_id(cfg["python"]["version"], torch["version"], cfg["cuda"], cfg["revision"]),
+        "python": {**cfg["python"], "embed_sha256": embed_sha},
+        "cuda": cfg["cuda"],
+        "torch": torch["version"],
+        "platform": PLATFORM,
+        "wheels": entries,
+    }
+    lock_json.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return lock
+
+
+def patch_pth(root: Path, python_version: str) -> Path:
+    """Enable site-packages, our app folder and ``import site`` in the embeddable ``pythonXY._pth``."""
+    tag, _ = py_tags(python_version)
+    pth = root / f"python{tag}._pth"
+    if not pth.is_file():
+        raise BuildError(f"{pth.name} not found - is this the Windows embeddable package?")
+    lines = [ln.format(zip=f"python{tag}.zip") for ln in PTH_LINES_TEMPLATE]
+    pth.write_text("\r\n".join(lines) + "\r\n", encoding="ascii", newline="")  # exact CRLF on every OS
+    return pth
+
+
+def strip_runtime(site_packages: Path, patterns: list[str]) -> int:
+    """Remove files not needed at run time (C++ headers / import libraries). Returns bytes removed."""
+    removed = 0
+    for pattern in patterns:
+        for p in site_packages.glob(pattern):
+            if p.is_dir():
+                removed += sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+                shutil.rmtree(p)
+            elif p.is_file():
+                removed += p.stat().st_size
+                p.unlink()
+    return removed
+
+
+def third_party_notices(site_packages: Path, runtime_id: str) -> str:
+    """Plain-text list of every bundled distribution with its declared license and license files."""
+    lines = [f"AiTawan Trainer runtime {runtime_id} - third-party components", "=" * 72, "",
+             "Each component keeps its own license text inside Lib\\site-packages\\<name>-<version>.dist-info.", ""]
+    for meta in sorted(site_packages.glob("*.dist-info/METADATA")):
+        fields: dict[str, str] = {}
+        classifiers: list[str] = []
+        for line in meta.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.strip():
+                break  # end of the header block
+            key, _, value = line.partition(": ")
+            if key == "Classifier" and value.startswith("License ::"):
+                classifiers.append(value.split("::")[-1].strip())
+            elif key in ("Name", "Version", "License-Expression", "License") and key not in fields:
+                fields[key] = value.strip()
+        lic = fields.get("License-Expression") or fields.get("License", "")
+        if not lic or len(lic) > 80:
+            lic = ", ".join(classifiers) or (lic[:77] + "..." if lic else "see license files")
+        files = sorted(p.relative_to(meta.parent).as_posix() for p in meta.parent.rglob("*")
+                       if p.is_file() and any(k in p.name.upper() for k in ("LICEN", "COPYING", "NOTICE")))
+        lines.append(f"{fields.get('Name', meta.parent.name)} {fields.get('Version', '')}")
+        lines.append(f"    license: {lic}")
+        if files:
+            lines.append(f"    files:   {meta.parent.name}/" + f", {meta.parent.name}/".join(files[:6])
+                         + (" ..." if len(files) > 6 else ""))
+        lines.append("")
+    return "\n".join(lines)
+
+
+def pip_install_cmd(python_version: str, target: Path, wheelhouse: Path, lock_txt: Path) -> list[str]:
+    ver, abi = py_tags(python_version)
+    return [sys.executable, "-m", "pip", "install", "--no-index", "--find-links", str(wheelhouse),
+            "--require-hashes", "--no-deps", "--only-binary=:all:", "--platform", PLATFORM,
+            "--python-version", ver, "--implementation", "cp", "--abi", abi,
+            "--target", str(target), "--no-compile", "--disable-pip-version-check", "-r", str(lock_txt)]
+
+
+def seven_zip_cmd(exe: str, archive: Path) -> list[str]:
+    # LZMA2, solid blocks limited to 64 MB: Inno Setup decodes a whole solid block in RAM when extracting
+    return [exe, "a", "-t7z", "-m0=lzma2", "-mx=7", "-ms=64m", "-mmt=on", "-bso0", "-bsp1", str(archive), ".\\*"]
+
+
+def iss_include(pack_info: dict) -> str:
+    return (
+        "; generated by build_runtime.py pack\n"
+        f'#define RuntimeId "{pack_info["runtime_id"]}"\n'
+        f'#define RuntimePackFile "{pack_info["file"]}"\n'
+        f'#define RuntimePackSha256 "{pack_info["sha256"]}"\n'
+        f'#define RuntimeUnpackedSize "{pack_info["unpacked_size"]}"\n'
+        f'#define RuntimeTorch "{pack_info["torch"]}"\n'
+        f'#define RuntimeCuda "{pack_info["cuda"]}"\n'
+    )
+
+
+def find_seven_zip(explicit: str | None) -> str:
+    for cand in ([explicit] if explicit else []) + SEVEN_ZIP_CANDIDATES:
+        if cand and (Path(cand).is_file() or shutil.which(cand)):
+            return cand if Path(cand).is_file() else shutil.which(cand)
+    raise BuildError("7-Zip not found - install it from 7-zip.org or pass --7z <path to 7z.exe>")
+
+
+def run(cmd: list[str], **kw) -> None:
+    print(">", " ".join(cmd), flush=True)
+    res = subprocess.run(cmd, **kw)
+    if res.returncode != 0:
+        raise BuildError(f"command failed ({res.returncode}): {cmd[0]} {cmd[1] if len(cmd) > 1 else ''}")
+
+
+def download(url: str, dest: Path) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".part")
+    print(f"download {url}")
+    with urllib.request.urlopen(url, timeout=120) as r, open(tmp, "wb") as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+    tmp.replace(dest)
+    return dest
+
+
+def human(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+# ---------------------------------------------------------------------------
+# commands
+# ---------------------------------------------------------------------------
+
+
+def cmd_lock(args) -> None:
+    cfg = load_config(args.config)
+    ver, abi = py_tags(cfg["python"]["version"])
+    embed = CACHE / Path(cfg["python"]["embed_url"]).name
+    if not embed.is_file():
+        download(cfg["python"]["embed_url"], embed)
+    embed_sha = sha256_file(embed)
+    with tempfile.TemporaryDirectory(dir=BUILD if BUILD.exists() else None) as tmp:
+        cmd = [sys.executable, "-m", "pip", "download", "--dest", tmp, "--only-binary=:all:",
+               "--platform", PLATFORM, "--python-version", ver, "--implementation", "cp", "--abi", abi,
+               "--index-url", cfg["torch_index_url"], "--disable-pip-version-check"]
+        if cfg.get("extra_index_url"):
+            cmd += ["--extra-index-url", cfg["extra_index_url"]]
+        run(cmd + cfg["requirements"])
+        wheels = sorted(Path(tmp).glob("*.whl"))
+        lock = write_lock(wheels, cfg, embed_sha, LOCK_TXT, LOCK_JSON)
+        WHEELHOUSE.mkdir(parents=True, exist_ok=True)
+        for w in wheels:
+            shutil.copy2(w, WHEELHOUSE / w.name)
+    total = sum((WHEELHOUSE / e["file"]).stat().st_size for e in lock["wheels"])
+    print(f"\nLocked {len(lock['wheels'])} wheels ({human(total)}) -> {LOCK_TXT.name}, {LOCK_JSON.name}")
+    print(f"runtime id: {lock['runtime_id']}")
+    print(f"python embeddable SHA256: {embed_sha}  <- check against python.org (checksum/signature) before shipping")
+    print("Review the lock files and commit them.")
+
+
+def load_lock() -> dict:
+    if not LOCK_JSON.is_file() or not LOCK_TXT.is_file():
+        raise BuildError("lock files missing - run 'build_runtime.py lock' first")
+    return json.loads(LOCK_JSON.read_text(encoding="utf-8"))
+
+
+def cmd_build(args) -> Path:
+    cfg = load_config(args.config)
+    lock = load_lock()
+    embed = CACHE / Path(lock["python"]["embed_url"]).name
+    if not embed.is_file():
+        download(lock["python"]["embed_url"], embed)
+    if sha256_file(embed) != lock["python"]["embed_sha256"]:
+        raise BuildError(f"{embed.name}: SHA256 differs from the lock")
+    for w in lock["wheels"]:
+        p = WHEELHOUSE / w["file"]
+        if not p.is_file():
+            raise BuildError(f"wheel missing from {WHEELHOUSE}: {w['file']} (run 'lock' on a PC with internet)")
+
+    root = OUT_RUNTIME / lock["runtime_id"]
+    if root.exists():
+        shutil.rmtree(root)
+    root.mkdir(parents=True)
+    with zipfile.ZipFile(embed) as z:
+        z.extractall(root)
+    patch_pth(root, lock["python"]["version"])
+    site = root / "Lib" / "site-packages"
+    site.mkdir(parents=True)
+    run(pip_install_cmd(lock["python"]["version"], site, WHEELHOUSE, LOCK_TXT))
+    shutil.rmtree(site / "bin", ignore_errors=True)       # console scripts point to the build PC's Python
+    removed = strip_runtime(site, cfg.get("strip", []))
+    (root / "runtime-id.txt").write_text(lock["runtime_id"] + "\n", encoding="ascii")
+    (root / "THIRD-PARTY-NOTICES.txt").write_text(third_party_notices(site, lock["runtime_id"]),
+                                                  encoding="utf-8", newline="\r\n")
+    info = {"runtime_id": lock["runtime_id"], "python": lock["python"]["version"], "torch": lock["torch"],
+            "cuda": lock["cuda"], "platform": PLATFORM,
+            "packages": {w["name"]: w["version"] for w in lock["wheels"]},
+            "built": datetime.now(UTC).isoformat(timespec="seconds")}
+    manifest = build_manifest(root, info, exclude={"runtime-manifest.json"})
+    write_manifest(root / "runtime-manifest.json", manifest)
+    print(f"\nRuntime {lock['runtime_id']}: {manifest['file_count']} files, {human(manifest['total_size'])} "
+          f"(stripped {human(removed)}) -> {root}")
+    return root
+
+
+def cmd_verify(args) -> None:
+    lock = load_lock()
+    root = OUT_RUNTIME / lock["runtime_id"]
+    exe = root / "python.exe"
+    if os.name != "nt":
+        print("verify: skipped - must run on Windows (the runtime contains Windows binaries)")
+        return
+    if not exe.is_file():
+        raise BuildError(f"{exe} not found - run 'build' first")
+    cmd = [str(exe), "-X", f"pycache_prefix={BUILD / 'pycache'}", str(HERE / "verify_runtime.py"),
+           "--lock", str(LOCK_JSON)]
+    if args.gpu:
+        cmd.append("--gpu")
+    run(cmd)
+
+
+def cmd_pack(args) -> dict:
+    lock = load_lock()
+    root = OUT_RUNTIME / lock["runtime_id"]
+    manifest_path = root / "runtime-manifest.json"
+    if not manifest_path.is_file():
+        raise BuildError(f"{root} is not a built runtime - run 'build' first")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    exe = find_seven_zip(args.seven_zip)
+    OUT_PACKS.mkdir(parents=True, exist_ok=True)
+    archive = OUT_PACKS / f"runtime-{lock['runtime_id']}.7z"
+    if archive.exists():
+        archive.unlink()
+    run(seven_zip_cmd(exe, archive), cwd=root)
+    digest = sha256_file(archive)
+    (archive.parent / (archive.name + ".sha256")).write_text(f"{digest} *{archive.name}\n", encoding="ascii")
+    info = {"runtime_id": lock["runtime_id"], "file": archive.name, "sha256": digest,
+            "packed_size": archive.stat().st_size,
+            "unpacked_size": manifest["total_size"] + manifest_path.stat().st_size,
+            "file_count": manifest["file_count"] + 1, "torch": lock["torch"], "cuda": lock["cuda"],
+            "python": lock["python"]["version"]}
+    (OUT_PACKS / f"runtime-{lock['runtime_id']}.json").write_text(json.dumps(info, indent=2) + "\n",
+                                                                   encoding="utf-8")
+    ISS_INC.write_text(iss_include(info), encoding="utf-8")
+    print(f"\nPack {archive.name}: {human(info['packed_size'])} (unpacked {human(info['unpacked_size'])})")
+    print(f"SHA256 {digest}\nInno include -> {ISS_INC}")
+    return info
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("command", choices=("lock", "build", "verify", "pack", "all"))
+    p.add_argument("--config", type=Path, default=CONFIG)
+    p.add_argument("--gpu", action="store_true", help="verify: also run a CUDA test (build PC needs a GPU)")
+    p.add_argument("--7z", dest="seven_zip", help="path to 7z.exe")
+    args = p.parse_args(argv)
+    BUILD.mkdir(parents=True, exist_ok=True)
+    try:
+        if args.command == "lock":
+            cmd_lock(args)
+        elif args.command == "build":
+            cmd_build(args)
+        elif args.command == "verify":
+            cmd_verify(args)
+        elif args.command == "pack":
+            cmd_pack(args)
+        else:
+            cmd_build(args)
+            cmd_verify(args)
+            cmd_pack(args)
+    except BuildError as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

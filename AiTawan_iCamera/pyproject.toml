@@ -1,0 +1,19 @@
+[project]
+name = "aitawan-icamera"
+version = "1.0.0.0"
+description = "AiTawan iCamera - industrial cameras (Hikrobot MVS) for AiTawan Platform"
+requires-python = ">=3.12"
+dependencies = [
+    "PySide6>=6.5.0",
+    "pyzmq>=25.0.0",
+    "numpy>=1.26.0",
+    "opencv-python-headless>=4.8.0",
+]
+# Hikrobot MVS (MvCameraControl.dll + MvImport) is NOT a Python package: install Hikrobot MVS / MVS Runtime.
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

@@ -1,0 +1,17 @@
+{
+  "id": "rgb_to_grayscale",
+  "name": "RGB to Grayscale",
+  "version": "1.0.0",
+  "author": "AiTawan Team",
+  "description": "Example plugin: converts color images (RGB/BGR) to grayscale.",
+  "sdk_version": ">=1.0,<2.0",
+  "entry": "nodes",
+  "nodes": ["RgbToGrayscaleNode"],
+  "category": "Image Processing",
+  "python_requires": ">=3.11",
+  "requirements": ["numpy>=1.26"],
+  "isolation": "in_process",
+  "permissions": [],
+  "enabled": true,
+  "license": "MIT"
+}

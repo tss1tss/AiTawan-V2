@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Build / installer files live in E:\dev\AiTawan_installer (not here)
+*.pfx
+*.spec
+# models and test data are not source code
+*.aimodel
+*.aiflow.bak
